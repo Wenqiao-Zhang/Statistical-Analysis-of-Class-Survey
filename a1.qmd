@@ -1,0 +1,473 @@
+---
+title: "Statistical Analysis of the DATA2X02 Class Survey"
+date: "`r Sys.Date()`"
+author: "540434437"
+format: 
+  html: 
+    embed-resources: true # Creates a single HTML file as output
+    code-fold: true # Code folding; allows you to show/hide code chunks
+    code-tools: true # Includes a menu to download the code file 
+    toc: true
+    toc-location: right
+    # code-tools are particularly important if you use inline R to 
+    # improve the reproducibility of your report
+bibliography: Packages.bib
+link-citations: true
+---
+
+# 1. Introduction
+
+In this report, I focus on the experiences of students who work while studying. My main aim is to investigate whether paying rent is a factor that motivates students to take on jobs, and whether working students differ from non-working students in their sleep patterns. I am also interested in whether the demands of paid work might lead students to lower their academic expectations, as reflected in their target grades.
+
+To explore these questions, I use data from the DATA2X02 class survey, which collected  information from students at the University of Sydney. This dataset includes relevant variables such as rent status, work status, sleep schedule consistency, and target grades, making it suitable for testing these specific hypotheses.
+
+
+## 1.1 Data Wrangling
+
+All analyses in this report were conducted in R [@R-base] within Quarto for reproducibility.\
+Data wrangling was primarily performed with the tidyverse [@tidyverse2019], while several additional packages were used for specific cleaning tasks.
+
+For categorical variables, janitor [@R-janitor] was applied to check and clean levels, while gendercoder [@R-gendercoder] was used to harmonise free-text gender responses.\
+Time-related variables such as usual bedtime were parsed into consistent formats using hms [@R-hms].\
+
+Visualisations were created using ggplot2 [@R-ggplot2] with a consistent theme for clarity.\
+Mosaic plots were generated with vcd [@R-vcd].\
+At this stage, missing values were retained rather than dropped, allowing later analyses to address them on a case-by-case basis while preserving as much information as possible.
+
+```{r, message=FALSE, warning=FALSE, results='hide'}
+
+library(tidyverse)
+library(dplyr)
+library(gendercoder)
+library(janitor)
+library(hms)
+library(vcd)
+library(here) # to construct paths to your project's file
+theme_set(theme_bw())
+
+x = readxl::read_excel("DATA2x02_survey_2025_Responses.xlsx")
+old_names = colnames(x)
+new_names <- c(
+  "timestamp",
+  "target_grade",
+  "assignment_preference",
+  "trimester_or_semester",
+  "age",
+  "tendency_yes_or_no",
+  "pay_rent",
+  "stall_choice",
+  "weetbix_count",
+  "weekly_food_spend",
+  "living_arrangements",
+  "weekly_alcohol",
+  "believe_in_aliens",
+  "height",
+  "commute",
+  "daily_anxiety_frequency",
+  "weekly_study_hours",
+  "work_status",
+  "social_media",
+  "gender",
+  "average_daily_sleep",
+  "usual_bedtime",
+  "sleep_schedule",
+  "sibling_count",
+  "allergy_count",
+  "diet_style",
+  "random_number",
+  "favourite_number",
+  "favourite_letter",
+  "drivers_license",
+  "relationship_status",
+  "daily_short_video_time",
+  "computer_os",
+  "steak_preference",
+  "dominant_hand",
+  "enrolled_unit",
+  "weekly_exercise_hours",
+  "weekly_paid_work_hours",
+  "assignments_on_time",
+  "used_r_before",
+  "team_role_type",
+  "university_year",
+  "favourite_anime",
+  "fluent_languages",
+  "readable_languages",
+  "country_of_birth",
+  "wam",
+  "shoe_size",
+  "books_read_highschool",
+  "daily_water_intake_l",
+  "perceived_old_age",
+  "study_music_preference"
+)
+# overwrite the old names with the new names:
+colnames(x) = new_names
+# combine old and new into a data frame:
+name_combo = bind_cols(New = new_names, Old = old_names)
+name_combo |> gt::gt()
+
+```
+
+
+## 1.2 Is this a random sample of DATA2X02 students?
+
+This is not a truly random sample. The survey was distributed in class, which makes it a convenience sample rather than a probability-based random sample. Attendance and willingness to respond mean that some students were not included, so the sample cannot be assumed to represent the entire DATA2X02 cohort.
+
+## 1.3 What are the potential biases? Which variables are most likely to be subjected to this bias?
+
+<u>Several biases are likely present:</u>
+
+**Selection bias**: Students absent from class or unwilling to complete the survey are not represented.
+
+**Measurement bias**: Some questions allowed free text input without validation, leading to inconsistent formats (e.g., height reported in cm, m, or feet/inches).
+
+**Non-response bias**: Certain questions, such as WAM, had higher rates of missing data, which reduces effective sample size.
+
+<u>Variables most affected include:</u>
+
+Open-text variables like height, WAM, favourite_anime, country_of_birth, and so on.
+
+## 1.4 Which questions needed improvement to generate useful data?
+
+Several numerical questions in the survey were problematic because units were not standardised. For example, height (#16) was reported in centimetres, metres, or feet and inches, while bedtime (#21) was entered in both 12-hour and 24-hour formats. Similarly, WAM (#47) was provided as free text without consistent numeric bounds. These inconsistencies make the data difficult to compare across respondents and highlight the need for clearer instructions and enforced input formats.
+
+# 2 Hypothesis tests
+
+## 2.1 Are students who pay rent more likely to have a part-time job?
+
+We are interested in testing whether students who pay rent are more likely to work compared to students who do not pay rent.
+
+Both rent status and work status are categorical variables. A chi-squared test of independence is therefore appropriate to examine whether these two variables are associated. The test compares observed cell counts to the expected counts under the null hypothesis of independence. This provides a formal statistical assessment rather than relying only on proportions or bar plots.
+
+First, we cleaned and recoded the variables. For the rent question, “Yes” was coded as Yes, while “No” and “Other” were coded as No. For the work question, all categories except “I don’t currently work” were coded as Yes, and “I don’t currently work” was coded as No. We then removed all missing responses.
+
+```{r, message=FALSE, warning=FALSE, results='hide'}
+x_clean <- x %>%
+  mutate(
+    rent_status = case_when(
+      pay_rent == "Yes" ~ "Yes",
+      pay_rent %in% c("No", "Other") ~ "No",
+      TRUE ~ NA_character_
+    ),
+    work_status = case_when(
+      work_status == "I don't currently work" ~ "No",
+      work_status %in% c("Full time", "Part time", "Casual",
+                  "Self employed", "Contractor", "Other") ~ "Yes",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  filter(!is.na(rent_status), !is.na(work_status))
+```
+
+Table @tbl-rent-work shows the 2 × 2 contingency table of rent status by work status.
+
+```{r, message=FALSE, warning=FALSE}
+#| label: tbl-rent-work
+#| tbl-cap: "Contingency table of rent status by work status"
+tab <- table(x_clean$rent_status, x_clean$work_status)
+colnames(tab) <- c("Don't work", "Work")
+rownames(tab) <- c("No rent", "Pay rent")
+tab
+```
+
+Figure @fig-rent-work shows that students who do not pay rent are more likely to work, while those who pay rent have a higher proportion of non-working students.
+
+```{r}
+#| label: fig-rent-work
+#| fig-cap: "Rent status vs Work status"
+df_plot <- as.data.frame(tab)
+
+ggplot(df_plot, aes(x = Var1, y = Freq, fill = Var2)) +
+  geom_col(position = "dodge") +
+  scale_fill_manual(values = c("Don't work" = "#9d3151", "Work" = "#87baa7")) +
+  labs(
+    title = "Rent status vs Work status",
+    x = "Rent status",
+    y = "Frequency",
+    fill = "Work status"
+  )
+```
+
+
+To test for independence between rent status and work status, we performed a chi-squared test of independence ($\alpha$ = 0.05):
+
+```{r, message=FALSE, warning=FALSE, results='hide'}
+chisq.test(tab)$expected
+chisq_result <- chisq.test(tab, correct = FALSE)
+chisq_result$statistic
+chisq_result$p.value
+```
+
+### 1) Hypothesis
+
+H0: Rent status and work status are independent.
+
+H1: Rent status and work status are associated.
+
+### 2) Assumptions
+
+All expected cell counts are above 5, so the chi-squared approximation is valid.
+
+Each observation corresponds to one student, so the independence assumption is reasonable.
+
+### 3) Test statistic
+
+$$
+  T = \sum_{i=1}^{2} \sum_{j=1}^{2} \frac{(Y_{ij} - e_{ij})^2}{e_{ij}}
+$$ Under $H_0$, $T \sim \chi^2_1$ approx.
+
+### 4) Observed test statistic
+
+The chi-squared test statistic is 30.33178.
+
+### 5) P-value:
+
+The p-value is the probability of observing a test statistic as large as this if rent and work were independent.
+
+$P(T \geq t_0) = P(\chi^2_{1} \geq t_0) = 3.641118e-08$
+
+### 6) Decision:
+
+Since the p-value is less than 0.05, we reject the null hypothesis and conclude there is strong evidence that paying rent and working are associated in this student sample.
+
+## 2.2 Do students who don't work sleep better than those who work?
+
+We are interested in testing whether students who work have different average sleep scores compared to students who do not work.
+
+Sleep scores (or sleep schedule consistency score) is a continuous variable, while work status is binary (we have cleaned it in 3.1). A two-sample t-test is suitable for comparing the mean sleep scores of the two groups. The t-test evaluates whether the difference in sample means is larger than expected under random variation, given the assumption of approximate normality and equal variances. Thus, compared to a non-parametric alternative, the t-test is more powerful when its assumptions are reasonably satisfied.
+
+First, we cleaned and recoded the variables. For the work question, “I don’t currently work” was coded as No, and all other categories (Full time, Part time, Casual, Self employed, Contractor, Other) were coded as Yes. We then removed all missing responses.
+
+```{r, message=FALSE, warning=FALSE, results='hide'}
+x_clean2 <- x %>%
+  mutate(
+    work_status = case_when(
+      work_status == "I don't currently work" ~ "No",
+      work_status %in% c("Full time","Part time","Casual",
+                         "Self employed","Contractor","Other") ~ "Yes",
+      TRUE ~ NA_character_
+    ),
+    sleep_score = as.numeric(sleep_schedule)
+  ) %>%
+  filter(!is.na(work_status), !is.na(sleep_score))
+
+
+```
+
+Next, we visualised the distribution of sleep scores by work status. Figure @fig-sleep-work shows that students who work and those who do not have similar average sleep schedule consistency, though working students display slightly greater variability.
+
+```{r, message=FALSE, warning=FALSE}
+#| label: fig-sleep-work
+#| fig-cap: "Sleep schedule consistency by work status"
+ggplot(x_clean2, aes(x = work_status, y = sleep_score, fill = work_status)) +
+  geom_boxplot() +
+  labs(
+    title = "Sleep schedule consistency by work status",
+    x = "Work status",
+    y = "Sleep schedule consistency (1–10)"
+  ) +
+  scale_fill_manual(values = c("No" = "#669aba", "Yes" = "#87baa7")) +
+  theme_minimal()
+
+```
+
+The Q-Q plots for both groups (students who work and those who do not) show that most points fall close to the diagonal reference line, with only minor deviations in the tails. This suggests that the assumption of approximate normality is reasonably satisfied, and the two-sample t-test results can be considered valid.
+
+Figure @fig-qq-work-yes shows the Q-Q plot of sleep scores for students who work.
+
+```{r}
+#| label: fig-qq-work-yes
+#| fig-cap: "Q-Q plot of sleep scores (Work = Yes)"
+qqnorm(x_clean2$sleep_score[x_clean2$work_status == "Yes"], 
+       main = "Q-Q plot: Sleep scores (Work = Yes)",
+       col = "#87baa7", pch = 1)
+qqline(x_clean2$sleep_score[x_clean2$work_status == "Yes"], col = "#7a0101", lwd = 2)
+```
+
+Figure @fig-qq-work-no shows the Q-Q plot of sleep scores for students who do not work.
+
+```{r}
+#| label: fig-qq-work-no
+#| fig-cap: "Q-Q plot of sleep scores (Work = No)"
+qqnorm(x_clean2$sleep_score[x_clean2$work_status == "No"], 
+       main = "Q-Q plot: Sleep scores (Work = No)",
+       col = "#87baa7", pch = 1)
+qqline(x_clean2$sleep_score[x_clean2$work_status == "No"], col = "#7a0101", lwd = 2)
+```
+
+To test whether the average sleep schedule consistency differs by work status, we performed a two-sample t-test ($\alpha$ = 0.05).
+
+```{r, message=FALSE, warning=FALSE, results='hide'}
+tapply(x_clean2$sleep_score, x_clean2$work_status, sd)
+
+t_result <- t.test(sleep_score ~ work_status,
+                   data = x_clean2,
+                   var.equal = TRUE)
+t_result$statistic
+
+t_result$p.value
+```
+
+### 1) Hypotheses
+
+H0: The mean sleep schedule consistency is the same for students who work and those who do not. H1: The mean sleep schedule consistency is different for students who work and those who do not.
+
+### 2) Assumptions
+
+Each observation corresponds to one student, and responses were collected individually, so independence of observations is reasonable.
+
+The sleep schedule consistency scores are measured on a 1–10 scale; while not perfectly continuous, the distributions in both groups appear roughly symmetric based on the boxplots, so the normality assumption is not severely violated.
+
+The sample standard deviations for the two groups (calculated above) are similar in magnitude, suggesting the equal variance assumption is plausible.
+
+### 3) Test statistic
+
+$$
+T = \frac{\bar{X} - \bar{Y}}{S_p \sqrt{\tfrac{1}{n_x} + \tfrac{1}{n_y}}}, 
+\quad \text{where } S_p^2 = \frac{(n_x - 1)S_x^2 + (n_y - 1)S_y^2}{n_x + n_y - 2}.
+$$
+
+Under $H_0$, $T \sim t_{\,n_x+n_y-2}$.
+
+### 4) Observed test statistic
+
+The observed test statistic is -1.083209.
+
+### 5) P-value
+
+$2P\!\left(t_{n_x+n_y-2} \geq |t_0|\right)$ = 0.279453
+
+### 6) Decision
+
+Since the p-value (0.279) is greater than 0.05, we fail to reject the null hypothesis. There is no evidence that the mean sleep schedule consistency differs between students who work and those who do not.
+
+## 2.3 Is work status associated with target grade?
+
+Target grade is a categorical variable with multiple levels (e.g., Credit, Distinction, High Distinction), and work status is binary. A chi-squared test of independence is the natural choice here. However, because several expected cell counts were less than 5, the classical chi-squared approximation is unreliable. Instead, a Monte Carlo chi-squared test ($\alpha$ = 0.05) was performed, which generates random contingency tables under the null hypothesis to approximate the sampling distribution. This provides a valid p-value even with small or uneven cell counts.
+
+```{r, message=FALSE, warning=FALSE, results='hide'}
+tab <- table(x$work_status, x$target_grade)
+chisq.test(tab)$expected
+```
+
+```{r, message=FALSE, warning=FALSE, results='hide'}
+# Clean the data
+x_clean <- x %>%
+  mutate(
+    work_status = case_when(
+      work_status == "I don't currently work" ~ "No",
+      work_status %in% c("Full time","Part time","Casual",
+                         "Self employed","Contractor","Other") ~ "Yes",
+      TRUE ~ NA_character_
+    ),
+    target_grade = na_if(target_grade, "")  # remove empty strings if any
+  ) %>%
+  filter(!is.na(work_status), !is.na(target_grade))
+
+# Contingency table
+# Step 1: Build contingency table
+tab <- table(x_clean$work_status, x_clean$target_grade)
+tab
+
+# Step 2: Monte Carlo simulation using r2dtable()
+set.seed(123)   # for reproducibility
+B <- 10000
+row_totals <- rowSums(tab)
+col_totals <- colSums(tab)
+
+# Generate B random contingency tables with the same margins
+x_list <- r2dtable(n = B, r = row_totals, c = col_totals)
+
+# Step 3: Define chi-squared statistic function
+chisq_stat <- function(tbl) {
+  expected <- outer(rowSums(tbl), colSums(tbl)) / sum(tbl)
+  sum((tbl - expected)^2 / expected)
+}
+
+# Step 4: Calculate observed test statistic
+obs_stat <- chisq_stat(tab)
+obs_stat
+
+# Step 5: Calculate test statistic for each resample
+rnd_chisq <- sapply(x_list, chisq_stat)
+
+# Step 6: Monte Carlo p-value
+mc_pval <- mean(rnd_chisq >= obs_stat)
+mc_pval
+```
+
+Figure @fig-mc-hist shows the Monte Carlo sampling distribution of the chi-squared statistic, with the red line indicating the observed value relative to the simulated null distribution.
+
+```{r}
+#| label: fig-mc-hist
+#| fig-cap: "Monte Carlo chi-squared distribution with observed statistic"
+hist(rnd_chisq,
+     main = "Monte Carlo Chi-squared Distribution",
+     xlab = "Chi-squared statistic",
+     col = "#87baa7",
+     border = "white")
+abline(v = obs_stat, col = "#9d3151", lwd = 2)
+```
+
+
+### 1) Hypotheses
+
+H₀: work_status and target_grade are independent. H₁: work_status and target_grade are associated.
+
+### 2) Assumptions
+
+Each observation corresponds to one student, and responses were collected individually, so the independence assumption is reasonable.
+
+Several cells in the contingency table have expected counts less than 5, which violates the conditions for the classical chi-squared approximation. To address this, we used a Monte Carlo simulation with 10,000 replicates to generate an empirical null distribution, ensuring that the p-value remains valid despite sparse data.
+
+### 3) Test statistic
+
+The observed χ² statistic is 3.442833.
+
+### 4) P-value
+
+The Monte Carlo estimated p-value is 0.5064.
+
+### 5) Decision
+
+Since p = 0.5064 \> 0.05, we fail to reject H₀.
+
+There is no evidence that students’ work status is associated with their target grade in this sample.
+
+### 5) Mosaic plot
+
+Additionally, the mosaic plot (Figure @fig-mosaic) provides a visual summary of the relationship between work status and target grade. Both working and non-working students show a similar distribution of target grades, with High Distinction and Distinction being the most common categories. Although non-working students appear slightly more likely to aim for High Distinction, while working students show marginally higher proportions in Credit and Pass, these differences are small. This visual impression aligns with the statistical test, which indicated no significant association between work status and target grade.
+
+```{r}
+#| label: fig-mosaic
+#| fig-cap: "Mosaic plot of work status vs target grade"
+df_mosaic <- as.data.frame(tab)
+colnames(df_mosaic) <- c("work_status", "target_grade", "Freq")
+
+df_mosaic$target_grade <- recode(df_mosaic$target_grade,
+                                 "Fail" = "F",
+                                 "Pass" = "P",
+                                 "Credit" = "C",
+                                 "Distinction" = "D",
+                                 "High Distinction" = "HD")
+
+df_mosaic$target_grade <- factor(df_mosaic$target_grade,
+                                 levels = c("F", "P", "C", "D", "HD"))
+
+mosaic(~ work_status + target_grade,
+       data = df_mosaic,
+       highlighting = "target_grade",
+       highlighting_fill = c("#7a0101", "#be1420", "#fbf0d9", "#012f48", "#87baa7"),
+       main = "Mosaic plot of work status vs target grade",
+       labeling_args = list(rot_labels = c(left = 0, top = 0)))
+```
+
+# 3. Conclusion
+
+This report analysed three research questions using the DATA2X02 student survey. First, we found strong evidence of an association between paying rent and work status: students who pay rent were less likely to report working. Second, a two-sample t-test showed no significant difference in sleep schedule consistency between students who work and those who do not. Third, a Monte Carlo chi-squared test indicated no evidence of an association between work status and target grade.
+
+Overall, the results suggest that financial obligations such as rent are related to work patterns, but working does not appear to affect sleep consistency or target grade within this sample. As the survey was based on a convenience sample and contained some missing and inconsistent data, these conclusions should be interpreted with caution.
+
+In summary, our findings indicate that having a job is manageable for university students. Working does not substantially reduce their quality of life or academic outcomes.
+
